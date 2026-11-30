@@ -5,10 +5,10 @@
 
 #include "crt_arch.h"
 
-int main();
+int main(int, char **, char **);
 weak void _init();
 weak void _fini();
-int __libc_start_main(int (*)(), int, char **,
+int __libc_start_main(int (*)(int, char **, char **), int, char **,
 	void (*)(), void(*)(), void(*)());
 
 void _start_c(long *p)

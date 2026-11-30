@@ -36,13 +36,18 @@
 #if defined(__PTRAUTH__) || __has_feature(ptrauth_intrinsics)
 
 #include <stdint.h>
+#include "pauth_reloc.h"
 
-#define TARGET_RELOCATE(dso, type, reladdr, sym, addend, is_phase_2, dyn, error_sym) \
-	do_target_reloc(dso, type, reladdr, sym, addend, is_phase_2, dyn, error_sym)
+#define TARGET_RELOCATE(type, reladdr, base, sym, addend, is_ldso, is_phase_2, dyn) \
+	do_target_reloc(type, reladdr, base, sym, addend, is_ldso, is_phase_2, dyn)
+
 #define DO_TARGET_RELR(dso, dyn) do_pauth_relr(dso, dyn)
 
+#define DO_STAGE1_TARGET_RELOCS(base, rela, rela_size) \
+	pauth_stage1_relocs(base, rela, rela_size)
+
 int do_target_reloc(int type, uint64_t* reladdr, uint64_t base, uint64_t symval,
-                    uint64_t addend, int is_phase_2, uint64_t* dyn, uint64_t error_sym);
+                    uint64_t addend, int is_ldso, int is_phase_2, uint64_t* dyn);
 
 void do_pauth_relr(uint64_t base, uint64_t* dyn);
 

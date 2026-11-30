@@ -61,6 +61,19 @@ static void (*error)(const char *, ...) = error_noop;
 #define FPTR_CAST(fty, p) ((fty)(p))
 #endif
 
+#if __has_feature(ptrauth_calls)
+/* Clang models a code address held in a `void *` or an integer as signed
+ * with (IA, 0), and re-signs it to the destination type's discriminator on
+ * a cast to a function pointer type.
+ *
+ * So a code address signed some other way (init/fini entries) must first be
+ * brought into that opaque form and only then cast to the destination function
+ * pointer type. Without the opaque step the compiler authenticates it with
+ * discriminator 0, which traps. */
+#define PAUTH_OPAQUE_FROM_SIGNED(p, key, disc) \
+	ptrauth_auth_and_resign((void *)(p), key, disc, ptrauth_key_function_pointer, 0)
+#endif
+
 struct debug {
 	int ver;
 	void *head;
@@ -494,7 +507,7 @@ static void do_relocs(struct dso *dso, size_t *rel, size_t rel_size, size_t stri
 			*reloc_addr = sym_val + addend;
 			/* If AArch64 PAC is enabled and DT_AARCH64_PAC_PLT is present, sign the contents of R_AARCH64_JUMP_SLOT.
 			 * Otherwise, do nothing. */
-			TARGET_RELOCATE(type, reloc_addr, (size_t)base, sym_val, addend, head == &ldso, dso->dynv, (uint64_t)error);
+			TARGET_RELOCATE(type, reloc_addr, (size_t)base, sym_val, addend, dso == &ldso, head == &ldso, dso->dynv);
 			break;
 		case REL_USYMBOLIC:
 			memcpy(reloc_addr, &(size_t){sym_val + addend}, sizeof(size_t));
@@ -596,7 +609,7 @@ static void do_relocs(struct dso *dso, size_t *rel, size_t rel_size, size_t stri
 #endif
 			break;
 		default:
-			if (TARGET_RELOCATE(type, reloc_addr, (size_t)base, sym_val, addend, head == &ldso, dso->dynv, (uint64_t)error))
+			if (TARGET_RELOCATE(type, reloc_addr, (size_t)base, sym_val, addend, dso == &ldso, head == &ldso, dso->dynv))
 				break;
 			error("Error relocating %s: unsupported relocation type %d",
 				dso->name, type);
@@ -1628,13 +1641,13 @@ void __libc_exit_fini()
 			size_t *fn = (size_t *)laddr(p, dyn[DT_FINI_ARRAY])+n;
 #if __has_feature(ptrauth_init_fini)
 			while (n--) {
-				ptrauth_auth_function(
-					(void (*)(void))*--fn,
+				--fn;
+				((void (*)(void))PAUTH_OPAQUE_FROM_SIGNED(*fn,
 					ptrauth_key_asia,
 #if __has_feature(ptrauth_init_fini_address_discrimination)
-					ptrauth_blend_discriminator(fn, __ptrauth_init_fini_discriminator))();
+					ptrauth_blend_discriminator(fn, __ptrauth_init_fini_discriminator)))();
 #else
-					__ptrauth_init_fini_discriminator)();
+					__ptrauth_init_fini_discriminator))();
 #endif
 			}
 #else
@@ -1759,13 +1772,12 @@ static void do_init_fini(struct dso **queue)
 			size_t *fn = laddr(p, dyn[DT_INIT_ARRAY]);
 #if __has_feature(ptrauth_init_fini)
 			while (n--) {
-				ptrauth_auth_function(
-					(void (*)(void))*fn,
+				((void (*)(void))PAUTH_OPAQUE_FROM_SIGNED(*fn,
 					ptrauth_key_asia,
 #if __has_feature(ptrauth_init_fini_address_discrimination)
-					ptrauth_blend_discriminator(fn, __ptrauth_init_fini_discriminator))();
+					ptrauth_blend_discriminator(fn, __ptrauth_init_fini_discriminator)))();
 #else
-					__ptrauth_init_fini_discriminator)();
+					__ptrauth_init_fini_discriminator))();
 #endif
 				++fn;
 			}

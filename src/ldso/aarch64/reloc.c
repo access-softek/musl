@@ -80,9 +80,12 @@ static int has_dyn_tag(uint64_t* dyn, uint64_t tag)
 	return 0;
 }
 
+/* is_ldso - the relocation belongs to the dynamic linker itself.
+ * is_phase_2 - at stage 2 only the dynamic linker is being relocated (against
+ * itself). */
 int do_target_reloc(int type, uint64_t* reladdr, uint64_t base,
-                    uint64_t symval, uint64_t addend, int is_phase_2,
-                    uint64_t* dyn, uint64_t error_sym)
+                    uint64_t symval, uint64_t addend, int is_ldso,
+                    int is_phase_2, uint64_t* dyn)
 {
 	if (type == R_AARCH64_JUMP_SLOT && has_dyn_tag(dyn, DT_AARCH64_PAC_PLT)) {
 		*reladdr = do_sign_ia((uint64_t)reladdr, *reladdr);
@@ -106,11 +109,14 @@ int do_target_reloc(int type, uint64_t* reladdr, uint64_t base,
 			return do_pauth_reloc(reladdr, symval + addend);
 		return 1;
 	}
+	/* The dynamic linker's own `AUTH_RELATIVE` relocations were applied in
+	 * stage 1 (`pauth_stage1_relocs`), their slots no longer hold the
+	 * schema. Skipping them also keeps stage 3 from overwriting
+	 * `error = error_impl`, set by `__dls3`. */
+	if (is_ldso && type == R_AARCH64_AUTH_RELATIVE)
+		return 1;
 	/* We don't process auth relocs until we load all dependencies */
 	if (is_phase_2)
-		return 1;
-	/* NOTE: we have to rely on this hack since we set error = error_impl in __dls3 manually. */
-	if (*reladdr == error_sym)
 		return 1;
 	switch (type)
 	{
