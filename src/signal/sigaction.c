@@ -17,11 +17,31 @@ void __get_handler_set(sigset_t *set)
 
 volatile int __eintr_valid_flag;
 
+#if __has_feature(ptrauth_calls)
+/* The kernel calls the handler and the restorer directly, so it must be given
+ * unsigned addres. For the handler, type depends on which member of the
+ * sa_handler/sa_sigaction union the caller sets, which can be accessed through
+ * SA_SIGINFO . */
+#if __has_feature(ptrauth_function_pointer_type_discrimination)
+#define FPTR_DISC(type) __builtin_ptrauth_type_discriminator(type)
+#else
+#define FPTR_DISC(type) 0
+#endif
+#define HANDLER_DISC(flags) (((flags) & SA_SIGINFO) \
+	? FPTR_DISC(void (*)(int, siginfo_t *, void *)) \
+	: FPTR_DISC(void (*)(int)))
+#endif
+
 int __libc_sigaction(int sig, const struct sigaction *restrict sa, struct sigaction *restrict old)
 {
 	struct k_sigaction ksa, ksa_old;
 	if (sa) {
-		if ((uintptr_t)sa->sa_handler > 1UL) {
+		/* We can't cast the `sa_handler` to `uintptr_t` to perform the
+		 * comparison, as that would trigger authentication and fail
+		 * under type discrimination, `memcpy` it out first. */
+		uintptr_t handler;
+		memcpy(&handler, &sa->sa_handler, sizeof handler);
+		if (handler > 1UL) {
 			a_or_l(handler_set+(sig-1)/(8*sizeof(long)),
 				1UL<<(sig-1)%(8*sizeof(long)));
 
@@ -45,25 +65,27 @@ int __libc_sigaction(int sig, const struct sigaction *restrict sa, struct sigact
 		}
 		ksa.handler = sa->sa_handler;
 		ksa.flags = sa->sa_flags;
-#if __has_feature(ptrauth_function_pointer_type_discrimination)
-#error "Function pointer type discrimination is not yet supported."
-#endif
 #ifdef SA_RESTORER
 		ksa.flags |= SA_RESTORER;
 		ksa.restorer = (sa->sa_flags & SA_SIGINFO) ? __restore_rt : __restore;
 #if __has_feature(ptrauth_calls)
 		/* When the restorer is called by kernel, the restorer pointer is expected to be unsigned.
-		 * It was previously implicitly signed, so perform authentication. */
+		 * It was previously implicitly signed, with the discriminator of its type, so perform
+		 * authentication. */
 		ksa.restorer = __builtin_ptrauth_auth(
 			ksa.restorer, /* ptrauth_key_asia */ 0,
-			/* discriminator */ 0);
+			FPTR_DISC(__typeof__(ksa.restorer)));
 #endif
 #endif
 #if __has_feature(ptrauth_calls)
-		if (ksa.handler != SIG_DFL && ksa.handler != SIG_IGN) {
-			ksa.handler = __builtin_ptrauth_auth(
-				ksa.handler, /* ptrauth_key_asia */ 0,
-				/* discriminator */ 0);
+		if (handler > 1UL) {
+			/* Authenticate as a `void *`... */
+			handler = (uintptr_t)__builtin_ptrauth_auth((void *)handler,
+				/* ptrauth_key_asia */ 0, HANDLER_DISC(sa->sa_flags));
+			/* ..and store the bits. Again, casting between an
+                         * integer and a function pointer type would make the
+                         * compiler re-sign the value. */
+			memcpy(&ksa.handler, &handler, sizeof handler);
 		}
 #endif
 		memcpy(&ksa.mask, &sa->sa_mask, _NSIG/8);
