@@ -155,6 +155,13 @@ hidden void _dlstart_c(size_t *sp, size_t *dynv)
 			relr_addr += 8*sizeof(size_t)-1;
 		}
 	}
+
+#ifdef DO_STAGE1_TARGET_RELOCS
+	/* Perform a target-specific relative relocations that stage 2 depends
+	 * on (for example signed relative relocations on AArch64). */
+        DO_STAGE1_TARGET_RELOCS(base, (void *)(base + dyn[DT_RELA]),
+		dyn[DT_RELASZ]);
+#endif
 #endif
 
 	stage2_func dls2;
